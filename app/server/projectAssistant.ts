@@ -79,7 +79,7 @@ function retrieve(passages: Passage[], messages: Message[]) {
   return [...new Set([...overview, ...ranked.filter(item => item.score > 0).slice(0, 8).map(item => item.passage)])]
 }
 
-class RequestError extends Error {
+export class RequestError extends Error {
   status: number
   constructor(status: number, message: string) {
     super(message)
@@ -87,12 +87,10 @@ class RequestError extends Error {
   }
 }
 
-async function readMessages(request: IncomingMessage): Promise<Message[]> {
-  let raw = ''
-  for await (const chunk of request) {
-    raw += String(chunk)
-    if (Buffer.byteLength(raw) > 28_000) throw new RequestError(413, 'The conversation is too long.')
-  }
+const maxConversationBytes = 28_000
+
+function parseMessages(raw: string): Message[] {
+  if (Buffer.byteLength(raw) > maxConversationBytes) throw new RequestError(413, 'The conversation is too long.')
   let data: unknown
   try { data = JSON.parse(raw) } catch { throw new RequestError(400, 'Send a valid question.') }
   if (!Array.isArray(data) || !data.length || data.length > 9) throw new RequestError(400, 'Send a valid conversation.')
@@ -104,6 +102,15 @@ async function readMessages(request: IncomingMessage): Promise<Message[]> {
   })
   if (messages.at(-1)?.role !== 'user') throw new RequestError(400, 'Send a question to continue.')
   return messages
+}
+
+async function readBody(request: IncomingMessage, limit: number, tooLong: string) {
+  let raw = ''
+  for await (const chunk of request) {
+    raw += String(chunk)
+    if (Buffer.byteLength(raw) > limit) throw new RequestError(413, tooLong)
+  }
+  return raw
 }
 
 function outputText(payload: unknown) {
@@ -150,19 +157,57 @@ async function answerQuestion(messages: Message[], passages: Passage[], key: str
   return { answer, sources }
 }
 
-export function projectAssistant(env: { key?: string; model?: string }): Plugin {
+export type Question = { contentType: string | null | undefined; id: unknown; body: string }
+
+export function createAssistant(env: { key?: string; model?: string }) {
   const model = env.model || 'gpt-5-mini'
   let apiKey = env.key
-  let configuring = false
   let index: Promise<Passage[]> | undefined
   let active = 0
   const requests = new Map<string, { payload: string; started: number; reply: Promise<Reply> }>()
+
+  return {
+    busy: () => active > 0,
+    setKey(key: string) { apiKey = key },
+    status: () => ({ mode: apiKey ? 'openai' : 'documents', configured: Boolean(apiKey) }),
+    async ask({ contentType, id, body }: Question): Promise<Reply> {
+      const key = apiKey
+      if (contentType?.split(';')[0] !== 'application/json') throw new RequestError(415, 'Send JSON.')
+      if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/i.test(id)) throw new RequestError(400, 'A request ID is required.')
+      const messages = parseMessages(body)
+      const payload = JSON.stringify(messages)
+      const now = Date.now()
+      for (const [oldId, item] of requests) if (now - item.started > 300_000) requests.delete(oldId)
+      const existing = requests.get(id)
+      if (existing) {
+        if (existing.payload !== payload) throw new RequestError(409, 'This request ID has already been used.')
+        return existing.reply
+      }
+      if (active >= 2 || requests.size >= 40) throw new RequestError(429, 'The assistant is busy. Try again shortly.')
+      active++
+      index ??= indexProject().catch(error => { index = undefined; throw error })
+      const reply = index.then(passages => key ? answerQuestion(messages, passages, key, model) : documentAnswer(messages, passages)).finally(() => { active-- })
+      requests.set(id, { payload, reply, started: now })
+      return reply
+    },
+  }
+}
+
+export function errorBody(error: unknown) {
+  return error instanceof RequestError
+    ? { status: error.status, body: { error: error.message } }
+    : { status: 502, body: { error: 'The assistant could not connect. Try again shortly.' } }
+}
+
+export function projectAssistant(env: { key?: string; model?: string }): Plugin {
+  const assistant = createAssistant(env)
+  let configuring = false
 
   async function handle(request: IncomingMessage, response: ServerResponse) {
     response.setHeader('Content-Type', 'application/json; charset=utf-8')
     response.setHeader('Cache-Control', 'no-store')
     let status = 200
-    let body: Reply | { error: string }
+    let body: unknown
     try {
       if (!request.socket.remoteAddress || !['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(request.socket.remoteAddress)
         || !/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(request.headers.host ?? '')) {
@@ -176,17 +221,13 @@ export function projectAssistant(env: { key?: string; model?: string }): Plugin 
         if (request.method !== 'POST' || !origin || !request.headers['content-type']?.startsWith('application/json')) {
           throw new RequestError(403, 'Use the website’s local assistant setup form.')
         }
-        if (configuring || active) throw new RequestError(409, 'Please wait for the current request to finish.')
-        let raw = ''
-        for await (const chunk of request) {
-          raw += String(chunk)
-          if (Buffer.byteLength(raw) > 1200) throw new RequestError(413, 'The API key is too long.')
-        }
+        if (configuring || assistant.busy()) throw new RequestError(409, 'Please wait for the current request to finish.')
+        const raw = await readBody(request, 1200, 'The API key is too long.')
         let input: unknown
         try { input = JSON.parse(raw) } catch { throw new RequestError(400, 'Enter a valid API key.') }
         if (!input || typeof input !== 'object' || !('key' in input) || typeof input.key !== 'string'
           || !/^sk-[a-zA-Z0-9_-]{16,1000}$/.test(input.key)) throw new RequestError(400, 'Enter your OpenAI API key.')
-        if (configuring || active) throw new RequestError(409, 'Please wait for the current request to finish.')
+        if (configuring || assistant.busy()) throw new RequestError(409, 'Please wait for the current request to finish.')
         configuring = true
         try {
           const file = join(root, 'app/.env.local')
@@ -198,40 +239,21 @@ export function projectAssistant(env: { key?: string; model?: string }): Plugin 
           const temporary = file + '.pending'
           await writeFile(temporary, updated + '\nOPENAI_API_KEY=' + input.key + '\n', { mode: 0o600 })
           await rename(temporary, file)
-          apiKey = input.key
-          response.writeHead(200).end(JSON.stringify({ answer: 'API key saved.', sources: [] }))
-          return
+          assistant.setKey(input.key)
+          body = { answer: 'API key saved.', sources: [] }
         } finally { configuring = false }
-      }
-      if (request.method === 'GET') {
-        response.writeHead(200).end(JSON.stringify({ mode: apiKey ? 'openai' : 'documents', configured: Boolean(apiKey) }))
-        return
+      } else if (request.method === 'GET') {
+        body = { ...assistant.status(), configurable: true }
       } else {
         if (request.method !== 'POST') throw new RequestError(405, 'Use POST to ask a question.')
-        const key = apiKey
-        if (request.headers['content-type']?.split(';')[0] !== 'application/json') throw new RequestError(415, 'Send JSON.')
-        const id = request.headers['idempotency-key']
-        if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/i.test(id)) throw new RequestError(400, 'A request ID is required.')
-        const messages = await readMessages(request)
-        const payload = JSON.stringify(messages)
-        const now = Date.now()
-        for (const [oldId, item] of requests) if (now - item.started > 300_000) requests.delete(oldId)
-        const existing = requests.get(id)
-        if (existing) {
-          if (existing.payload !== payload) throw new RequestError(409, 'This request ID has already been used.')
-          body = await existing.reply
-        } else {
-          if (active >= 2 || requests.size >= 40) throw new RequestError(429, 'The assistant is busy. Try again shortly.')
-          active++
-          index ??= indexProject().catch(error => { index = undefined; throw error })
-          const reply = index.then(passages => key ? answerQuestion(messages, passages, key, model) : documentAnswer(messages, passages)).finally(() => { active-- })
-          requests.set(id, { payload, reply, started: now })
-          body = await reply
-        }
+        body = await assistant.ask({
+          contentType: request.headers['content-type'],
+          id: request.headers['idempotency-key'],
+          body: await readBody(request, maxConversationBytes, 'The conversation is too long.'),
+        })
       }
     } catch (error) {
-      status = error instanceof RequestError ? error.status : 502
-      body = { error: error instanceof RequestError ? error.message : 'The assistant could not connect. Try again shortly.' }
+      ({ status, body } = errorBody(error))
     }
     response.writeHead(status).end(JSON.stringify(body))
   }

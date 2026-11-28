@@ -11,6 +11,7 @@ export function ProjectAssistant() {
   const [error, setError] = useState('')
   const [available, setAvailable] = useState<boolean | null>(null)
   const [configured, setConfigured] = useState(false)
+  const [configurable, setConfigurable] = useState(false)
   const [key, setKey] = useState('')
   const [saving, setSaving] = useState(false)
   const [setupMessage, setSetupMessage] = useState('')
@@ -24,6 +25,7 @@ export function ProjectAssistant() {
       if (!status.signal.aborted) {
         setAvailable(ok)
         setConfigured(data?.configured === true)
+        setConfigurable(data?.configurable === true)
       }
     }).catch(() => { if (!status.signal.aborted) setAvailable(false) })
     return () => { status.abort(); request.current?.abort() }
@@ -85,8 +87,8 @@ export function ProjectAssistant() {
   return <section className="feature-panel assistant-panel" aria-label="Project assistant">
     {available === null && <p role="status">Checking the assistant connection…</p>}
     {available === false && <p role="status">The assistant server is unavailable. Start the local website server and reload this page.</p>}
-    {available && <p role="status">{configured ? 'Short answers with project sources.' : 'Quick help is ready. Connect OpenAI for other questions.'}</p>}
-    {available && <details className="assistant-setup" open={!configured}>
+    {available && <p role="status">{configured ? 'Short answers with project sources.' : configurable ? 'Quick help is ready. Connect OpenAI for other questions.' : 'Quick help is ready for common tasks.'}</p>}
+    {available && configurable && <details className="assistant-setup" open={!configured}>
       <summary>{configured ? 'Update the OpenAI API key' : 'Connect OpenAI'}</summary>
       <p>The key is saved in the local server’s ignored environment file. Only the server uses it to contact OpenAI.</p>
       <form onSubmit={event => { event.preventDefault(); void saveKey() }}>
@@ -112,7 +114,7 @@ export function ProjectAssistant() {
     <form onSubmit={event => { event.preventDefault(); void ask() }}>
       <label htmlFor="project-question">Your question</label>
       <textarea id="project-question" value={question} onChange={event => setQuestion(event.target.value)} rows={3} maxLength={1500} />
-      <p className="feature-muted">{configured ? 'Questions and relevant project excerpts are sent to OpenAI.' : 'Get quick steps for common tasks. Connect OpenAI for other project questions.'}</p>
+      <p className="feature-muted">{configured ? 'Questions and relevant project excerpts are sent to OpenAI.' : configurable ? 'Get quick steps for common tasks. Connect OpenAI for other project questions.' : 'Get quick steps for common tasks.'}</p>
       <button className="feature-primary" type="submit" disabled={busy || available !== true || !question.trim()}>Ask question</button>
     </form>
   </section>
