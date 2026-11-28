@@ -4,7 +4,7 @@ import { GET, POST } from '../../api/project-assistant'
 const url = 'https://tayf.example/api/project-assistant'
 const ask = (content: string, headers: Record<string, string> = {}) => POST(new Request(url, {
   method: 'POST',
-  headers: { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID(), ...headers },
+  headers: { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID(), Origin: new URL(url).origin, ...headers },
   body: JSON.stringify([{ role: 'user', content }]),
 }))
 
@@ -24,6 +24,15 @@ test('answers a how-to question from the quick help without an API key', async (
 
 test('refuses a question sent from another website', async () => {
   const response = await ask('How do I compare two sites?', { Origin: 'https://elsewhere.example' })
+  expect(response.status).toBe(403)
+})
+
+test('refuses a question with no Origin header', async () => {
+  const response = await POST(new Request(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() },
+    body: JSON.stringify([{ role: 'user', content: 'How do I compare two sites?' }]),
+  }))
   expect(response.status).toBe(403)
 })
 

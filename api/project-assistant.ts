@@ -11,7 +11,7 @@ export function GET() {
 export async function POST(request: Request) {
   try {
     const origin = request.headers.get('origin')
-    if (origin && origin !== new URL(request.url).origin) throw new RequestError(403, 'Open the assistant from the project website.')
+    if (origin !== new URL(request.url).origin) throw new RequestError(403, 'Open the assistant from the project website.')
     return json(200, await assistant.ask({
       contentType: request.headers.get('content-type'),
       id: request.headers.get('idempotency-key'),
