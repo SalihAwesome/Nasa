@@ -1,10 +1,8 @@
 <div align="center">
 
-# Tayf
+# [Tayf](https://tayf.dalil.page/)
 
 **Find the places on Earth that are most like the Moon and Mars.**
-
-### [Open Tayf → tayf.dalil.page](https://tayf.dalil.page/)
 
 <sub>Tayf means "spectrum" in Arabic and Turkish.</sub>
 
