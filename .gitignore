@@ -16,3 +16,4 @@ __pycache__/
 /app/.impeccable/diagnose-*.mjs
 /app/.impeccable/VERIFICATION.md
 /app/.taste-skill/
+/.vercel/

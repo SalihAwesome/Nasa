@@ -30,7 +30,7 @@ Tayf means "spectrum" in Arabic and Turkish. The site-match score is drawn as a 
 
 ## Direction
 
-The app is a working tool for engineers and mission planners. There is no marketing screen between them and the tools. Product context is in `../PRODUCT.md`. Scientific requirements are in `../docs/mission-plan.md` and `../docs/project-brief.md`.
+The app is a working tool for engineers and mission planners. There is no marketing screen between them and the tools. Scientific requirements are in `../docs/mission-plan.md` and `../docs/project-brief.md`.
 
 The layout follows the "framed sheet" app style from the `design-taste-frontend` skill (seed 1044715931). One tinted frame holds the sidebar and the top bar, with no rule between them. The work sits on a white sheet, inset 8px from the window's right and bottom edges, with a 1px edge, 16px corners and no shadow. The frame tint is a cool blue-grey taken from the sky. Colour goes on data. The chrome stays grey, and the one primary action per view is near-black.
 
