@@ -44,24 +44,3 @@ Any view that uses sample data instead of a real recording says "simulated".
   </tr>
 </table>
 
-## Run it on your computer
-
-You need Node.js 24.
-
-```
-cd app
-npm ci
-npm run dev
-```
-
-Then open the link it prints.
-
-## Hosting
-
-The live site at [tayf.dalil.page](https://tayf.dalil.page/) runs on Vercel and updates each time `main` changes. `vercel.json` tells Vercel how to build it.
-
-Ask Tayf answers common how-to questions without any setup. To let it answer other questions, add an `OPENAI_API_KEY` environment variable in the Vercel project settings and deploy again. Each question then costs money on that OpenAI account, so set a spending limit there.
-
-## More detail
-
-The `docs/` folder holds the full plans. Start with [the project brief](docs/project-brief.md) and [the mission plan](docs/mission-plan.md).
